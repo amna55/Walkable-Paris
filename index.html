@@ -23,6 +23,7 @@ input{width:100%;accent-color:#ffd43b}
 button{font:600 15px "Source Sans 3",sans-serif;margin-top:12px;width:100%;padding:9px;cursor:pointer;border:0;border-radius:20px;background:#ffd43b;color:#15356b}
 p{margin:10px 0 0}
 @media(max-width:600px){#panel{top:auto;bottom:24px;left:8px;right:8px;width:auto;max-height:45%}}
+@media(prefers-color-scheme:dark){.leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.9)}}
 </style>
 </head>
 <body>
@@ -49,8 +50,7 @@ p{margin:10px 0 0}
 <script>
 const $=id=>document.getElementById(id);
 const map=L.map('map',{zoomAnimation:false}).setView([48.8575,2.3590],16);
-const theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark_all':'light_all';
-L.tileLayer(`https://{s}.basemaps.cartocdn.com/${theme}/{z}/{x}/{y}{r}.png`,{maxZoom:20,attribution:'© OpenStreetMap contributors © CARTO'}).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
 const cv=document.createElement('canvas');$('map').appendChild(cv);
 const ctx=cv.getContext('2d');
 let nodes=new Map(),ids=[],signals=[],walkers=[],time=0,walked=0,waited=0,paused=false,last=0;
