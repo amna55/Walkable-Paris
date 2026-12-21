@@ -3,211 +3,157 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Walking around Paris</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<title>Walking around Paris: Eiffel Tower pedestrian map</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Limelight&family=Source+Sans+3:wght@400;600&display=swap">
 <style>
-:root{--blue:#15356b;--edge:#2f7d5b;--white:#f7f8f4;--walker:#c2255c;--go:#19a861;--stop:#e03131;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--blue:#0f274f;--walker:#ffd43b}}
-html,body{margin:0;height:100%;font:15px/1.4 "Source Sans 3",system-ui,sans-serif}
-#map{position:absolute;inset:0}
-canvas{position:absolute;inset:0;z-index:450;pointer-events:none}
-#panel{position:absolute;z-index:1000;top:12px;right:12px;width:270px;max-height:calc(100% - 50px);overflow:auto;background:var(--blue);color:var(--white);border:4px solid var(--edge);outline:2px solid var(--white);outline-offset:-7px;border-radius:22px;padding:20px;box-shadow:0 12px 32px #0006}
-h1{font:400 27px/1.15 Limelight,Georgia,serif;margin:0;text-align:center}
-.sub{text-align:center;margin:4px 0 12px}
-.live{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
-.live div{background:#ffffff1c;border-radius:10px;padding:8px}
-.live b{display:block;font-size:21px}
-label{display:block;margin-top:10px}
-input{width:100%;accent-color:#ffd43b}
-button{font:600 15px "Source Sans 3",sans-serif;margin-top:12px;width:100%;padding:9px;cursor:pointer;border:0;border-radius:20px;background:#ffd43b;color:#15356b}
-p{margin:10px 0 0}
-@media(max-width:600px){#panel{top:auto;bottom:24px;left:8px;right:8px;width:auto;max-height:45%}}
-@media(prefers-color-scheme:dark){.leaflet-tile{filter:invert(1) hue-rotate(180deg) brightness(.9)}}
+html,body,#map{margin:0;height:100%}
+body{font:15px/1.4 "Source Sans 3",system-ui,sans-serif}
+#panel{position:absolute;z-index:2;top:12px;left:12px;width:260px;max-height:calc(100% - 60px);overflow:auto;background:#15356b;color:#fff;border:4px solid #2f7d5b;border-radius:20px;padding:16px;box-shadow:0 12px 30px #0006}
+h1{font:400 25px/1.15 Limelight,Georgia,serif;margin:0}
+p{margin:6px 0}
+.key{display:flex;align-items:center;gap:10px;margin:6px 0}
+.key img,.key i{width:30px;height:30px;flex:none}
+.key i{height:6px;background:#ff8a00;border-radius:3px}
+input{width:100%}
+button{font:600 15px "Source Sans 3",sans-serif;width:100%;padding:8px;border:0;border-radius:20px;background:#ffd43b;color:#15356b;cursor:pointer;margin-top:8px}
+.pin{background:#fff;color:#15356b;border-radius:12px;padding:2px 8px;font-weight:600;box-shadow:0 2px 6px #0005}
+@media(max-width:600px){#panel{top:auto;bottom:28px;right:12px;width:auto;max-height:38%}}
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div id="panel">
   <h1>Walking around Paris</h1>
-  <div class="sub">Le Marais, live</div>
-  <div class="live">
-    <div>Paris time<b id="clock">--:--</b></div>
-    <div>Weather<b id="temp">…</b><span id="sky"></span></div>
-    <div>Vélib’ bikes<b id="bikes">…</b><span id="bikeNote">nearby</span></div>
-    <div>Walkers<b id="count">0</b>simulated</div>
-  </div>
-  <div id="status" role="status">Loading streets…</div>
-  <label>Crowd at busiest hour: <b id="nv"></b><input id="n" type="range" min="50" max="1500" step="50" value="700"></label>
-  <label>Time speed: <b id="sv"></b><input id="s" type="range" min="1" max="30" value="1"></label>
-  <label>Green for walkers: <b id="gv"></b><input id="g" type="range" min="10" max="90" step="5" value="30"></label>
-  <label>Red for walkers: <b id="rv"></b><input id="r" type="range" min="10" max="90" step="5" value="45"></label>
-  <button id="pause">Pause</button>
-  <p>Waiting at lights now: <b id="w">0</b><br>Time lost to waiting: <b id="lost">0%</b></p>
-  <p>Weather and bikes are live data. Walkers and lights are simulated. Pink or yellow dots are walkers, rings are signals, blue squares are Vélib’ stations.</p>
+  <p><b>Pedestrian map of the Eiffel Tower area</b></p>
+  <div id="legend"></div>
+  <p>Paris <b id="clock"></b>, <span id="weather">weather loading</span></p>
+  <label>Number of walkers<input id="n" type="range" min="30" max="600" value="220"></label>
+  <label>Speed<input id="s" type="range" min="1" max="15" value="3"></label>
+  <button id="tilt">Switch to flat view</button>
+  <p id="status" role="status">Loading walking paths…</p>
+  <p><small>Walkers and crossing signals are simulated, not live. Weather and bike counts are live.</small></p>
 </div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-const map=L.map('map',{zoomAnimation:false}).setView([48.8575,2.3590],16);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
-const cv=document.createElement('canvas');$('map').appendChild(cv);
-const ctx=cv.getContext('2d');
-let nodes=new Map(),ids=[],signals=[],walkers=[],time=0,walked=0,waited=0,paused=false,last=0;
+const S=48.8530,W=2.2870,N=48.8630,E=2.3010,BOX=`${S},${W},${N},${E}`;
+const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[2.2945,48.8578],zoom:16.4,minZoom:15.3,pitch:60,bearing:-40,maxBounds:[[W-.004,S-.003],[E+.004,N+.003]]});
+map.addControl(new maplibregl.NavigationControl({visualizePitch:true}));
 
-async function load(){
-  const q='[out:json][timeout:40];way[highway~"^(footway|pedestrian|living_street|residential|tertiary|secondary|primary|unclassified|path|steps)$"][access!~"private|no"][foot!=no](48.8525,2.3490,48.8630,2.3680);(._;>;);out body;';
-  // 1. a copy stored in the site, 2. a copy saved in this browser, 3. public servers
-  try{const r=await fetch('streets.json');if(r.ok){build((await r.json()).elements);return}}catch(e){}
-  try{const c=JSON.parse(localStorage.getItem('marais-streets'));if(c&&Date.now()-c.saved<864e5){build(c.els);return}}catch(e){}
+// pictograms: a person in a circle
+function icon(bg,walking){
+  const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');
+  x.fillStyle=bg;x.strokeStyle='#fff';x.lineWidth=4;x.beginPath();
+  x.arc(32,32,29,0,7);x.fill();x.stroke();
+  x.fillStyle='#fff';x.beginPath();x.arc(34,15,6,0,7);x.fill();
+  x.lineWidth=6;x.lineCap=x.lineJoin='round';
+  const lines=walking?[[[33,24],[30,38],[40,45],[42,55]],[[30,38],[25,48],[18,53]],[[22,34],[32,26],[40,34],[46,35]]]:[[[32,24],[32,40],[27,55]],[[32,40],[37,55]],[[23,37],[32,26],[41,37]]];
+  for(const l of lines){x.beginPath();l.forEach((p,i)=>i?x.lineTo(...p):x.moveTo(...p));x.stroke()}
+  return c;
+}
+const icons={walker:icon('#7b2cbf',true),go:icon('#12864a',true),stop:icon('#d6262f',false)};
+$('legend').innerHTML=[['walker','Person walking'],['go','Crossing: walk now'],['stop','Crossing: wait']].map(([k,t])=>`<div class="key"><img alt="" src="${icons[k].toDataURL()}">${t}</div>`).join('')+'<div class="key"><i style="width:30px"></i>Where you can walk</div><div class="key">🚲 Vélib’ bikes available</div>';
+
+const fc=features=>({type:'FeatureCollection',features});
+const point=(c,p={})=>({type:'Feature',properties:p,geometry:{type:'Point',coordinates:c}});
+const pin=(text,c)=>{const d=document.createElement('div');d.className='pin';d.textContent=text;return new maplibregl.Marker({element:d}).setLngLat(c).addTo(map)};
+const dist=(a,b)=>Math.hypot((a[0]-b[0])*73200,(a[1]-b[1])*111200);
+let ids=[],signals=[],walkers=[],time=0,last=0,drawn=0;
+
+async function streets(){
+  const q=`[out:json][timeout:40];way[highway~"^(footway|pedestrian|living_street|residential|tertiary|secondary|primary|unclassified|path|steps)$"][access!~"private|no"][foot!=no](${BOX});(._;>;);out body;`;
+  try{const r=await fetch('streets-eiffel.json');if(r.ok)return (await r.json()).elements}catch(e){}
   const errors=[];
   for(const host of ['overpass-api.de','overpass.private.coffee','maps.mail.ru/osm/tools/overpass','overpass.kumi.systems']){
-    $('status').textContent=`Loading streets from ${host.split('/')[0]}…`;
     try{
-      const res=await fetch(`https://${host}/api/interpreter?data=${encodeURIComponent(q)}`,{signal:AbortSignal.timeout(25000)});
-      if(!res.ok)throw new Error('error '+res.status);
-      const els=(await res.json()).elements;
-      if(!els.length)throw new Error('empty reply');
-      try{localStorage.setItem('marais-streets',JSON.stringify({saved:Date.now(),els}))}catch(e){}
-      build(els);return;
-    }catch(e){errors.push(host.split('/')[0]+': '+e.message)}
+      const r=await fetch(`https://${host}/api/interpreter?data=${encodeURIComponent(q)}`,{signal:AbortSignal.timeout(25000)});
+      if(!r.ok)throw new Error('error '+r.status);
+      const els=(await r.json()).elements;
+      if(els.length)return els;
+      throw new Error('empty reply');
+    }catch(e){errors.push(host.split('/')[0]+' '+e.message)}
   }
-  $('status').textContent='Streets did not load. '+errors.join('; ');
-  const b=document.createElement('button');b.textContent='Try again';b.onclick=()=>location.reload();$('status').appendChild(b);
+  throw new Error(errors.join('; '));
 }
 
 function build(els){
-  for(const e of els) if(e.type==='node'){
+  const nodes=new Map(),lines=[];
+  for(const e of els)if(e.type==='node'&&e.lat>S&&e.lat<N&&e.lon>W&&e.lon<E){
     const t=e.tags||{};
-    nodes.set(e.id,{id:e.id,ll:L.latLng(e.lat,e.lon),next:[],sig:t.highway==='traffic_signals'||t.crossing==='traffic_signals'});
+    nodes.set(e.id,{c:[e.lon,e.lat],next:[],sig:t.highway==='traffic_signals'||t.crossing==='traffic_signals'});
   }
-  for(const w of els) if(w.type==='way'){
-    const weight=/pedestrian|living_street|footway/.test(w.tags.highway)?3:1;
-    for(let i=1;i<w.nodes.length;i++){
-      const a=nodes.get(w.nodes[i-1]),b=nodes.get(w.nodes[i]);
-      if(!a||!b)continue;
-      const len=a.ll.distanceTo(b.ll);
-      a.next.push({to:b,len,weight});b.next.push({to:a,len,weight});
-    }
+  for(const w of els)if(w.type==='way')for(let i=1;i<w.nodes.length;i++){
+    const a=nodes.get(w.nodes[i-1]),b=nodes.get(w.nodes[i]);
+    if(!a||!b)continue;
+    const len=dist(a.c,b.c);
+    a.next.push({to:b,len});b.next.push({to:a,len});
+    lines.push([a.c,b.c]);
   }
-  // keep only the largest connected network, so nobody is stuck on an island
-  const seen=new Set();let best=[];
-  for(const n of nodes.values()){
-    if(seen.has(n)||!n.next.length)continue;
-    const group=[n];seen.add(n);
-    for(let i=0;i<group.length;i++)for(const e of group[i].next)if(!seen.has(e.to)){seen.add(e.to);group.push(e.to)}
-    if(group.length>best.length)best=group;
-  }
-  ids=best;
-  signals=best.filter(n=>n.sig);
-  // signals in the same ~40 m cell change together
-  for(const s of signals){const k=Math.round(s.ll.lat*2800)*7+Math.round(s.ll.lng*1900)*13;s.offset=Math.abs(k)%97}
-  $('status').textContent=`${signals.length} signal points on real streets`;
-  requestAnimationFrame(frame);
+  ids=[...nodes.values()].filter(n=>n.next.length);
+  signals=ids.filter(n=>n.sig);
+  signals.forEach(s=>s.offset=Math.abs(Math.round(s.c[1]*2800)*7+Math.round(s.c[0]*1900)*13)%70);
+  return lines;
 }
 
-const pick=list=>{let r=Math.random()*list.reduce((s,e)=>s+e.weight,0);return list.find(e=>(r-=e.weight)<=0)||list[0]};
-function spawn(){
-  const a=ids[Math.random()*ids.length|0];
-  return {a,e:pick(a.next),d:0,v:0.9+Math.random()*0.7,grace:0,waiting:false};
-}
-const green=n=>(time+n.offset)%(+$('g').value+ +$('r').value)<+$('g').value;
-
+const pick=a=>a[Math.random()*a.length|0];
+function spawn(){const a=pick(ids);return {a,e:pick(a.next),d:0,v:.9+Math.random()*.7}}
+const green=s=>(time+s.offset)%70<30;
 function step(w,dt){
-  w.waiting=false;
-  let move=w.v*dt;
-  while(move>0){
-    const left=w.e.len-w.d,b=w.e.to;
-    let go=Math.min(move,left);
-    if(b.sig&&w.grace<=0&&!green(b)){
-      const room=Math.max(0,left-4);
-      if(go>=room){w.d+=room;w.waiting=true;waited+=dt;return}
-    }
-    w.d+=go;move-=go;w.grace-=go;
-    if(w.d>=w.e.len-1e-6){
-      if(b.sig)w.grace=20;
-      const options=b.next.filter(e=>e.to!==w.a);
-      w.a=b;w.e=pick(options.length?options:b.next);w.d=0;
-    }
-  }
-}
-
-function dot(ll,r,color){
-  const p=map.latLngToContainerPoint(ll);
-  ctx.fillStyle=color;ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.fill();
+  const b=w.e.to;
+  let d=w.d+w.v*dt;
+  const hold=Math.max(0,w.e.len-4);
+  if(b.sig&&!green(b)&&w.d<=hold&&d>hold)d=hold;
+  w.d=d;
+  if(d>=w.e.len){const o=b.next.filter(e=>e.to!==w.a);w.a=b;w.e=pick(o.length?o:b.next);w.d=0}
 }
 
 function frame(now){
-  const dt=Math.min((now-(last||now))/1000,0.05)*$('s').value;last=now;
-  // crowd follows the real Paris hour (an estimate), thinner in rain
-  const hour=+new Intl.DateTimeFormat('en-GB',{hour:'2-digit',hourCycle:'h23',timeZone:'Europe/Paris'}).format();
-  const busy=[.15,.1,.06,.05,.05,.08,.2,.4,.65,.65,.7,.8,.95,.9,.8,.8,.85,.95,1,.9,.7,.55,.4,.25][hour];
-  const n=Math.round($('n').value*busy*(raining?.6:1));
-  $('count').textContent=n;
-  while(walkers.length<n)walkers.push(spawn());
-  walkers.length=n;
-  if(!paused){
-    time+=dt;
-    for(const w of walkers){step(w,dt);walked+=dt}
+  const dt=Math.min((now-(last||now))/1000,.05)*$('s').value;last=now;time+=dt;
+  while(walkers.length<+$('n').value)walkers.push(spawn());
+  walkers.length=+$('n').value;
+  walkers.forEach(w=>step(w,dt));
+  if(now-drawn>60){
+    drawn=now;
+    map.getSource('walkers').setData(fc(walkers.map(w=>{const f=w.e.len?w.d/w.e.len:0,A=w.a.c,B=w.e.to.c;return point([A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f])})));
+    map.getSource('signals').setData(fc(signals.map(s=>point(s.c,{state:green(s)?'go':'stop'}))));
   }
-  const size=map.getSize(),k=devicePixelRatio||1;
-  if(cv.width!==size.x*k||cv.height!==size.y*k){cv.width=size.x*k;cv.height=size.y*k;cv.style.width=size.x+'px';cv.style.height=size.y+'px'}
-  ctx.setTransform(k,0,0,k,0,0);ctx.clearRect(0,0,size.x,size.y);
-  const z=map.getZoom(),css=getComputedStyle(document.documentElement);
-  const colors=['--go','--stop','--walker'].map(v=>css.getPropertyValue(v));
-  for(const s of signals){
-    const p=map.latLngToContainerPoint(s.ll);
-    ctx.strokeStyle=green(s)?colors[0]:colors[1];ctx.lineWidth=2;
-    ctx.beginPath();ctx.arc(p.x,p.y,Math.max(3,z-11),0,7);ctx.stroke();
-  }
-  for(const w of walkers){
-    const f=w.e.len?w.d/w.e.len:0,A=w.a.ll,B=w.e.to.ll;
-    dot([A.lat+(B.lat-A.lat)*f,A.lng+(B.lng-A.lng)*f],Math.max(1.5,(z-13)*0.9),colors[2]);
-  }
-  $('w').textContent=walkers.filter(w=>w.waiting).length;
-  $('lost').textContent=(walked?100*waited/walked:0).toFixed(1)+'%';
   requestAnimationFrame(frame);
 }
 
-function labels(){
-  $('nv').textContent=$('n').value;$('sv').textContent=$('s').value+'×';
-  $('gv').textContent=$('g').value+' s';$('rv').textContent=$('r').value+' s';
-}
-for(const id of ['n','s','g','r'])$(id).oninput=()=>{labels();if(id==='g'||id==='r'){walked=waited=0}};
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause'};
-labels();load();
-
-let raining=false;const bikeLayer=L.layerGroup().addTo(map);
-const hm=d=>new Date(d).toLocaleTimeString('en-GB',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
-const tick=()=>$('clock').textContent=new Date().toLocaleTimeString('en-GB',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
-async function weather(){
+map.on('load',async()=>{
+  // cover everything outside the Eiffel Tower area
+  map.addSource('mask',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[[[1.9,48.6],[2.7,48.6],[2.7,49.1],[1.9,49.1],[1.9,48.6]],[[W,S],[W,N],[E,N],[E,S],[W,S]]]}}});
+  map.addLayer({id:'mask',type:'fill',source:'mask',paint:{'fill-color':'#0d1f40'}});
+  pin('🗼 Eiffel Tower',[2.2945,48.8584]);
   try{
-    const c=(await (await fetch('https://api.open-meteo.com/v1/forecast?latitude=48.8575&longitude=2.359&current=temperature_2m,precipitation,weather_code',{cache:'no-store'})).json()).current;
-    raining=c.precipitation>0;
-    $('temp').textContent=Math.round(c.temperature_2m)+' °C';
-    const k=c.weather_code;
-    $('sky').textContent=k===0?'clear':k<4?'cloudy':k<50?'fog':k<70?'rain':k<80?'snow':k<85?'showers':k<87?'snow':'storms';
-    $('sky').textContent+=', checked '+hm(Date.now());
-  }catch(e){$('temp').textContent='offline';$('sky').textContent=''}
-}
-async function velib(){
-  try{
-    const res=await fetch('https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/velib-disponibilite-en-temps-reel/records?limit=100&where=in_bbox(coordonnees_geo,48.8525,2.3490,48.8630,2.3680)',{cache:'no-store'});
-    if(!res.ok)throw new Error(res.status);
-    const list=(await res.json()).results;
-    bikeLayer.clearLayers();
-    let total=0;
-    for(const st of list){
-      total+=st.numbikesavailable;
-      const tip=document.createElement('span');tip.textContent=`${st.name}: ${st.numbikesavailable} bikes, ${st.numdocksavailable} free docks`;
-      L.marker([st.coordonnees_geo.lat,st.coordonnees_geo.lon],{icon:L.divIcon({className:'',iconSize:[11,11],html:'<div style="width:9px;height:9px;background:#1c7ed6;border:1px solid #fff"></div>'})}).bindTooltip(tip).addTo(bikeLayer);
+    const lines=build(await streets());
+    map.addSource('paths',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'MultiLineString',coordinates:lines}}});
+    map.addLayer({id:'paths',type:'line',source:'paths',paint:{'line-color':'#ff8a00','line-width':3,'line-opacity':.85}});
+    for(const [k,c] of Object.entries(icons))map.addImage(k,c.getContext('2d').getImageData(0,0,64,64));
+    for(const [id,img,size] of [['walkers','walker',.36],['signals',['get','state'],.45]]){
+      map.addSource(id,{type:'geojson',data:fc([])});
+      map.addLayer({id,type:'symbol',source:id,layout:{'icon-image':img,'icon-size':size,'icon-allow-overlap':true,'icon-ignore-placement':true}});
     }
-    $('bikes').textContent=total;const newest=Math.max(...list.map(x=>Date.parse(x.duedate)||0));
-    $('bikeNote').textContent=newest?'reported '+hm(newest):'nearby';
-  }catch(e){$('bikes').textContent='n/a';$('bikeNote').textContent='feed unavailable'}
+    $('status').textContent='';
+    requestAnimationFrame(frame);
+  }catch(e){$('status').textContent='Walking paths did not load: '+e.message+'. Reload to try again.'}
+});
+
+$('tilt').onclick=()=>{const flat=map.getPitch()>10;map.easeTo({pitch:flat?0:60});$('tilt').textContent=flat?'Switch to 3D view':'Switch to flat view'};
+const clock=()=>$('clock').textContent=new Date().toLocaleTimeString('en-GB',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
+async function weather(){
+  try{const c=(await(await fetch('https://api.open-meteo.com/v1/forecast?latitude=48.8584&longitude=2.2945&current=temperature_2m,precipitation')).json()).current;
+    $('weather').textContent=Math.round(c.temperature_2m)+' °C, '+(c.precipitation>0?'wet':'dry')}catch(e){$('weather').textContent='weather unavailable'}
 }
-tick();weather();velib();
-setInterval(tick,1000);setInterval(velib,60000);setInterval(weather,600000);
+let bikes=[];
+async function velib(){
+  try{const list=(await(await fetch(`https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/velib-disponibilite-en-temps-reel/records?limit=100&where=in_bbox(coordonnees_geo,${BOX})`,{cache:'no-store'})).json()).results;
+    bikes.forEach(m=>m.remove());
+    bikes=list.map(s=>pin('🚲 '+s.numbikesavailable,[s.coordonnees_geo.lon,s.coordonnees_geo.lat]));
+  }catch(e){console.warn('Vélib’ unavailable',e)}
+}
+clock();weather();velib();setInterval(clock,1000);setInterval(weather,600000);setInterval(velib,60000);
 </script>
 </body>
 </html>
