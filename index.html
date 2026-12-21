@@ -57,14 +57,23 @@ let nodes=new Map(),ids=[],signals=[],walkers=[],time=0,walked=0,waited=0,paused
 
 async function load(){
   const q='[out:json][timeout:40];way[highway~"^(footway|pedestrian|living_street|residential|tertiary|secondary|primary|unclassified|path|steps)$"][access!~"private|no"][foot!=no](48.8525,2.3490,48.8630,2.3680);(._;>;);out body;';
-  for(const url of ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){
+  // 1. a copy stored in the site, 2. a copy saved in this browser, 3. public servers
+  try{const r=await fetch('streets.json');if(r.ok){build((await r.json()).elements);return}}catch(e){}
+  try{const c=JSON.parse(localStorage.getItem('marais-streets'));if(c&&Date.now()-c.saved<864e5){build(c.els);return}}catch(e){}
+  const errors=[];
+  for(const host of ['overpass-api.de','overpass.private.coffee','maps.mail.ru/osm/tools/overpass','overpass.kumi.systems']){
+    $('status').textContent=`Loading streets from ${host.split('/')[0]}…`;
     try{
-      const res=await fetch(url,{method:'POST',body:new URLSearchParams({data:q})});
-      if(!res.ok)throw new Error(res.status);
-      build((await res.json()).elements);return;
-    }catch(e){console.warn(url,e)}
+      const res=await fetch(`https://${host}/api/interpreter?data=${encodeURIComponent(q)}`,{signal:AbortSignal.timeout(25000)});
+      if(!res.ok)throw new Error('error '+res.status);
+      const els=(await res.json()).elements;
+      if(!els.length)throw new Error('empty reply');
+      try{localStorage.setItem('marais-streets',JSON.stringify({saved:Date.now(),els}))}catch(e){}
+      build(els);return;
+    }catch(e){errors.push(host.split('/')[0]+': '+e.message)}
   }
-  $('status').innerHTML='The street data did not load. Check your connection, wait a minute, then <button onclick="location.reload()">Try again</button>';
+  $('status').textContent='Streets did not load. '+errors.join('; ');
+  const b=document.createElement('button');b.textContent='Try again';b.onclick=()=>location.reload();$('status').appendChild(b);
 }
 
 function build(els){
@@ -169,19 +178,21 @@ $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'P
 labels();load();
 
 let raining=false;const bikeLayer=L.layerGroup().addTo(map);
+const hm=d=>new Date(d).toLocaleTimeString('en-GB',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
 const tick=()=>$('clock').textContent=new Date().toLocaleTimeString('en-GB',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
 async function weather(){
   try{
-    const c=(await (await fetch('https://api.open-meteo.com/v1/forecast?latitude=48.8575&longitude=2.359&current=temperature_2m,precipitation,weather_code')).json()).current;
+    const c=(await (await fetch('https://api.open-meteo.com/v1/forecast?latitude=48.8575&longitude=2.359&current=temperature_2m,precipitation,weather_code',{cache:'no-store'})).json()).current;
     raining=c.precipitation>0;
     $('temp').textContent=Math.round(c.temperature_2m)+' °C';
     const k=c.weather_code;
     $('sky').textContent=k===0?'clear':k<4?'cloudy':k<50?'fog':k<70?'rain':k<80?'snow':k<85?'showers':k<87?'snow':'storms';
+    $('sky').textContent+=', checked '+hm(Date.now());
   }catch(e){$('temp').textContent='offline';$('sky').textContent=''}
 }
 async function velib(){
   try{
-    const res=await fetch('https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/velib-disponibilite-en-temps-reel/records?limit=100&where=in_bbox(coordonnees_geo,48.8525,2.3490,48.8630,2.3680)');
+    const res=await fetch('https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/velib-disponibilite-en-temps-reel/records?limit=100&where=in_bbox(coordonnees_geo,48.8525,2.3490,48.8630,2.3680)',{cache:'no-store'});
     if(!res.ok)throw new Error(res.status);
     const list=(await res.json()).results;
     bikeLayer.clearLayers();
@@ -191,7 +202,8 @@ async function velib(){
       const tip=document.createElement('span');tip.textContent=`${st.name}: ${st.numbikesavailable} bikes, ${st.numdocksavailable} free docks`;
       L.marker([st.coordonnees_geo.lat,st.coordonnees_geo.lon],{icon:L.divIcon({className:'',iconSize:[11,11],html:'<div style="width:9px;height:9px;background:#1c7ed6;border:1px solid #fff"></div>'})}).bindTooltip(tip).addTo(bikeLayer);
     }
-    $('bikes').textContent=total;$('bikeNote').textContent='nearby';
+    $('bikes').textContent=total;const newest=Math.max(...list.map(x=>Date.parse(x.duedate)||0));
+    $('bikeNote').textContent=newest?'reported '+hm(newest):'nearby';
   }catch(e){$('bikes').textContent='n/a';$('bikeNote').textContent='feed unavailable'}
 }
 tick();weather();velib();
