@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Walking around Paris</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Limelight&family=Source+Sans+3:wght@400;600&display=swap">
+<style>
+:root{--blue:#15356b;--edge:#2f7d5b;--white:#f7f8f4;--walker:#c2255c;--go:#19a861;--stop:#e03131;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--blue:#0f274f;--walker:#ffd43b}}
+html,body{margin:0;height:100%;font:15px/1.4 "Source Sans 3",system-ui,sans-serif}
+#map{position:absolute;inset:0}
+canvas{position:absolute;inset:0;z-index:450;pointer-events:none}
+#panel{position:absolute;z-index:1000;top:12px;right:12px;width:270px;max-height:calc(100% - 50px);overflow:auto;background:var(--blue);color:var(--white);border:4px solid var(--edge);outline:2px solid var(--white);outline-offset:-7px;border-radius:22px;padding:20px;box-shadow:0 12px 32px #0006}
+h1{font:400 27px/1.15 Limelight,Georgia,serif;margin:0;text-align:center}
+.sub{text-align:center;margin:4px 0 12px}
+.live{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.live div{background:#ffffff1c;border-radius:10px;padding:8px}
+.live b{display:block;font-size:21px}
+label{display:block;margin-top:10px}
+input{width:100%;accent-color:#ffd43b}
+button{font:600 15px "Source Sans 3",sans-serif;margin-top:12px;width:100%;padding:9px;cursor:pointer;border:0;border-radius:20px;background:#ffd43b;color:#15356b}
+p{margin:10px 0 0}
+@media(max-width:600px){#panel{top:auto;bottom:24px;left:8px;right:8px;width:auto;max-height:45%}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>Walking around Paris</h1>
+  <div class="sub">Le Marais, live</div>
+  <div class="live">
+    <div>Paris time<b id="clock">--:--</b></div>
+    <div>Weather<b id="temp">…</b><span id="sky"></span></div>
+    <div>Vélib’ bikes<b id="bikes">…</b><span id="bikeNote">nearby</span></div>
+    <div>Walkers<b id="count">0</b>simulated</div>
+  </div>
+  <div id="status" role="status">Loading streets…</div>
+  <label>Crowd at busiest hour: <b id="nv"></b><input id="n" type="range" min="50" max="1500" step="50" value="700"></label>
+  <label>Time speed: <b id="sv"></b><input id="s" type="range" min="1" max="30" value="1"></label>
+  <label>Green for walkers: <b id="gv"></b><input id="g" type="range" min="10" max="90" step="5" value="30"></label>
+  <label>Red for walkers: <b id="rv"></b><input id="r" type="range" min="10" max="90" step="5" value="45"></label>
+  <button id="pause">Pause</button>
+  <p>Waiting at lights now: <b id="w">0</b><br>Time lost to waiting: <b id="lost">0%</b></p>
+  <p>Weather and bikes are live data. Walkers and lights are simulated. Pink or yellow dots are walkers, rings are signals, blue squares are Vélib’ stations.</p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const map=L.map('map',{zoomAnimation:false}).setView([48.8575,2.3590],16);
+const theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark_all':'light_all';
+L.tileLayer(`https://{s}.basemaps.cartocdn.com/${theme}/{z}/{x}/{y}{r}.png`,{maxZoom:20,attribution:'© OpenStreetMap contributors © CARTO'}).addTo(map);
+const cv=document.createElement('canvas');$('map').appendChild(cv);
+const ctx=cv.getContext('2d');
+let nodes=new Map(),ids=[],signals=[],walkers=[],time=0,walked=0,waited=0,paused=false,last=0;
+
+async function load(){
+  const q='[out:json][timeout:40];way[highway~"^(footway|pedestrian|living_street|residential|tertiary|secondary|primary|unclassified|path|steps)$"][access!~"private|no"][foot!=no](48.8525,2.3490,48.8630,2.3680);(._;>;);out body;';
+  for(const url of ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){
+    try{
+      const res=await fetch(url,{method:'POST',body:new URLSearchParams({data:q})});
+      if(!res.ok)throw new Error(res.status);
+      build((await res.json()).elements);return;
+    }catch(e){console.warn(url,e)}
+  }
+  $('status').innerHTML='The street data did not load. Check your connection, wait a minute, then <button onclick="location.reload()">Try again</button>';
+}
+
+function build(els){
+  for(const e of els) if(e.type==='node'){
+    const t=e.tags||{};
+    nodes.set(e.id,{id:e.id,ll:L.latLng(e.lat,e.lon),next:[],sig:t.highway==='traffic_signals'||t.crossing==='traffic_signals'});
+  }
+  for(const w of els) if(w.type==='way'){
+    const weight=/pedestrian|living_street|footway/.test(w.tags.highway)?3:1;
+    for(let i=1;i<w.nodes.length;i++){
+      const a=nodes.get(w.nodes[i-1]),b=nodes.get(w.nodes[i]);
+      if(!a||!b)continue;
+      const len=a.ll.distanceTo(b.ll);
+      a.next.push({to:b,len,weight});b.next.push({to:a,len,weight});
+    }
+  }
+  // keep only the largest connected network, so nobody is stuck on an island
+  const seen=new Set();let best=[];
+  for(const n of nodes.values()){
+    if(seen.has(n)||!n.next.length)continue;
+    const group=[n];seen.add(n);
+    for(let i=0;i<group.length;i++)for(const e of group[i].next)if(!seen.has(e.to)){seen.add(e.to);group.push(e.to)}
+    if(group.length>best.length)best=group;
+  }
+  ids=best;
+  signals=best.filter(n=>n.sig);
+  // signals in the same ~40 m cell change together
+  for(const s of signals){const k=Math.round(s.ll.lat*2800)*7+Math.round(s.ll.lng*1900)*13;s.offset=Math.abs(k)%97}
+  $('status').textContent=`${signals.length} signal points on real streets`;
+  requestAnimationFrame(frame);
+}
+
+const pick=list=>{let r=Math.random()*list.reduce((s,e)=>s+e.weight,0);return list.find(e=>(r-=e.weight)<=0)||list[0]};
+function spawn(){
+  const a=ids[Math.random()*ids.length|0];
+  return {a,e:pick(a.next),d:0,v:0.9+Math.random()*0.7,grace:0,waiting:false};
+}
+const green=n=>(time+n.offset)%(+$('g').value+ +$('r').value)<+$('g').value;
+
+function step(w,dt){
+  w.waiting=false;
+  let move=w.v*dt;
+  while(move>0){
+    const left=w.e.len-w.d,b=w.e.to;
+    let go=Math.min(move,left);
+    if(b.sig&&w.grace<=0&&!green(b)){
+      const room=Math.max(0,left-4);
+      if(go>=room){w.d+=room;w.waiting=true;waited+=dt;return}
+    }
+    w.d+=go;move-=go;w.grace-=go;
+    if(w.d>=w.e.len-1e-6){
+      if(b.sig)w.grace=20;
+      const options=b.next.filter(e=>e.to!==w.a);
+      w.a=b;w.e=pick(options.length?options:b.next);w.d=0;
+    }
+  }
+}
+
+function dot(ll,r,color){
+  const p=map.latLngToContainerPoint(ll);
+  ctx.fillStyle=color;ctx.beginPath();ctx.arc(p.x,p.y,r,0,7);ctx.fill();
+}
+
+function frame(now){
+  const dt=Math.min((now-(last||now))/1000,0.05)*$('s').value;last=now;
+  // crowd follows the real Paris hour (an estimate), thinner in rain
+  const hour=+new Intl.DateTimeFormat('en-GB',{hour:'2-digit',hourCycle:'h23',timeZone:'Europe/Paris'}).format();
+  const busy=[.15,.1,.06,.05,.05,.08,.2,.4,.65,.65,.7,.8,.95,.9,.8,.8,.85,.95,1,.9,.7,.55,.4,.25][hour];
+  const n=Math.round($('n').value*busy*(raining?.6:1));
+  $('count').textContent=n;
+  while(walkers.length<n)walkers.push(spawn());
+  walkers.length=n;
+  if(!paused){
+    time+=dt;
+    for(const w of walkers){step(w,dt);walked+=dt}
+  }
+  const size=map.getSize(),k=devicePixelRatio||1;
+  if(cv.width!==size.x*k||cv.height!==size.y*k){cv.width=size.x*k;cv.height=size.y*k;cv.style.width=size.x+'px';cv.style.height=size.y+'px'}
+  ctx.setTransform(k,0,0,k,0,0);ctx.clearRect(0,0,size.x,size.y);
+  const z=map.getZoom(),css=getComputedStyle(document.documentElement);
+  const colors=['--go','--stop','--walker'].map(v=>css.getPropertyValue(v));
+  for(const s of signals){
+    const p=map.latLngToContainerPoint(s.ll);
+    ctx.strokeStyle=green(s)?colors[0]:colors[1];ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(p.x,p.y,Math.max(3,z-11),0,7);ctx.stroke();
+  }
+  for(const w of walkers){
+    const f=w.e.len?w.d/w.e.len:0,A=w.a.ll,B=w.e.to.ll;
+    dot([A.lat+(B.lat-A.lat)*f,A.lng+(B.lng-A.lng)*f],Math.max(1.5,(z-13)*0.9),colors[2]);
+  }
+  $('w').textContent=walkers.filter(w=>w.waiting).length;
+  $('lost').textContent=(walked?100*waited/walked:0).toFixed(1)+'%';
+  requestAnimationFrame(frame);
+}
+
+function labels(){
+  $('nv').textContent=$('n').value;$('sv').textContent=$('s').value+'×';
+  $('gv').textContent=$('g').value+' s';$('rv').textContent=$('r').value+' s';
+}
+for(const id of ['n','s','g','r'])$(id).oninput=()=>{labels();if(id==='g'||id==='r'){walked=waited=0}};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume':'Pause'};
+labels();load();
+
+let raining=false;const bikeLayer=L.layerGroup().addTo(map);
+const tick=()=>$('clock').textContent=new Date().toLocaleTimeString('en-GB',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
+async function weather(){
+  try{
+    const c=(await (await fetch('https://api.open-meteo.com/v1/forecast?latitude=48.8575&longitude=2.359&current=temperature_2m,precipitation,weather_code')).json()).current;
+    raining=c.precipitation>0;
+    $('temp').textContent=Math.round(c.temperature_2m)+' °C';
+    const k=c.weather_code;
+    $('sky').textContent=k===0?'clear':k<4?'cloudy':k<50?'fog':k<70?'rain':k<80?'snow':k<85?'showers':k<87?'snow':'storms';
+  }catch(e){$('temp').textContent='offline';$('sky').textContent=''}
+}
+async function velib(){
+  try{
+    const res=await fetch('https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/velib-disponibilite-en-temps-reel/records?limit=100&where=in_bbox(coordonnees_geo,48.8525,2.3490,48.8630,2.3680)');
+    if(!res.ok)throw new Error(res.status);
+    const list=(await res.json()).results;
+    bikeLayer.clearLayers();
+    let total=0;
+    for(const st of list){
+      total+=st.numbikesavailable;
+      const tip=document.createElement('span');tip.textContent=`${st.name}: ${st.numbikesavailable} bikes, ${st.numdocksavailable} free docks`;
+      L.marker([st.coordonnees_geo.lat,st.coordonnees_geo.lon],{icon:L.divIcon({className:'',iconSize:[11,11],html:'<div style="width:9px;height:9px;background:#1c7ed6;border:1px solid #fff"></div>'})}).bindTooltip(tip).addTo(bikeLayer);
+    }
+    $('bikes').textContent=total;$('bikeNote').textContent='nearby';
+  }catch(e){$('bikes').textContent='n/a';$('bikeNote').textContent='feed unavailable'}
+}
+tick();weather();velib();
+setInterval(tick,1000);setInterval(velib,60000);setInterval(weather,600000);
+</script>
+</body>
+</html>
