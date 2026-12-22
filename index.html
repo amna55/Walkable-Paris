@@ -32,7 +32,7 @@ button{font:600 15px "Source Sans 3",sans-serif;width:100%;padding:8px;border:0;
   <label>Speed<input id="s" type="range" min="1" max="15" value="3"></label>
   <button id="tilt">Switch to flat view</button>
   <p id="status" role="status">Loading walking paths…</p>
-  <p><small>Walkers and crossing signals are simulated, not live. Weather and bike counts are live.</small></p>
+  <p><small>Walkers are simulated. Crossing places and their lights are estimated and simulated. Weather and bike counts are live.</small></p>
 </div>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script>
@@ -61,38 +61,29 @@ const pin=(text,c)=>{const d=document.createElement('div');d.className='pin';d.t
 const dist=(a,b)=>Math.hypot((a[0]-b[0])*73200,(a[1]-b[1])*111200);
 let ids=[],signals=[],walkers=[],time=0,last=0,drawn=0;
 
-async function streets(){
-  const q=`[out:json][timeout:40];way[highway~"^(footway|pedestrian|living_street|residential|tertiary|secondary|primary|unclassified|path|steps)$"][access!~"private|no"][foot!=no](${BOX});(._;>;);out body;`;
-  try{const r=await fetch('streets-eiffel.json');if(r.ok)return (await r.json()).elements}catch(e){}
-  const errors=[];
-  for(const host of ['overpass-api.de','overpass.private.coffee','maps.mail.ru/osm/tools/overpass','overpass.kumi.systems']){
-    try{
-      const r=await fetch(`https://${host}/api/interpreter?data=${encodeURIComponent(q)}`,{signal:AbortSignal.timeout(25000)});
-      if(!r.ok)throw new Error('error '+r.status);
-      const els=(await r.json()).elements;
-      if(els.length)return els;
-      throw new Error('empty reply');
-    }catch(e){errors.push(host.split('/')[0]+' '+e.message)}
-  }
-  throw new Error(errors.join('; '));
-}
-
-function build(els){
+// walking paths come from the same tiles as the basemap, so no extra server is needed
+function build(){
   const nodes=new Map(),lines=[];
-  for(const e of els)if(e.type==='node'&&e.lat>S&&e.lat<N&&e.lon>W&&e.lon<E){
-    const t=e.tags||{};
-    nodes.set(e.id,{c:[e.lon,e.lat],next:[],sig:t.highway==='traffic_signals'||t.crossing==='traffic_signals'});
+  const node=c=>{const k=c[0].toFixed(5)+','+c[1].toFixed(5);if(!nodes.has(k))nodes.set(k,{c,next:[],main:false});return nodes.get(k)};
+  const inside=c=>c[0]>W&&c[0]<E&&c[1]>S&&c[1]<N;
+  for(const f of map.querySourceFeatures('openmaptiles',{sourceLayer:'transportation'})){
+    const {class:kind,brunnel}=f.properties;
+    if(!['path','minor','service','tertiary','secondary','primary','pier'].includes(kind)||brunnel==='tunnel')continue;
+    const g=f.geometry,parts=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
+    for(const p of parts)for(let i=1;i<p.length;i++){
+      if(!inside(p[i-1])||!inside(p[i]))continue;
+      const a=node(p[i-1]),b=node(p[i]),len=dist(a.c,b.c);
+      if(a===b)continue;
+      if(/primary|secondary|tertiary/.test(kind))a.main=b.main=true;
+      a.next.push({to:b,len});b.next.push({to:a,len});
+      lines.push([a.c,b.c]);
+    }
   }
-  for(const w of els)if(w.type==='way')for(let i=1;i<w.nodes.length;i++){
-    const a=nodes.get(w.nodes[i-1]),b=nodes.get(w.nodes[i]);
-    if(!a||!b)continue;
-    const len=dist(a.c,b.c);
-    a.next.push({to:b,len});b.next.push({to:a,len});
-    lines.push([a.c,b.c]);
-  }
-  ids=[...nodes.values()].filter(n=>n.next.length);
-  signals=ids.filter(n=>n.sig);
-  signals.forEach(s=>s.offset=Math.abs(Math.round(s.c[1]*2800)*7+Math.round(s.c[0]*1900)*13)%70);
+  ids=[...nodes.values()];
+  if(!ids.length)throw new Error('no paths in the map tiles');
+  // signals are estimated: junctions on larger roads, at least 45 m apart
+  signals=[];
+  for(const n of ids)if(n.main&&n.next.length>2&&signals.every(x=>dist(x.c,n.c)>45)){n.sig=true;n.offset=signals.length*17%70;signals.push(n)}
   return lines;
 }
 
@@ -126,8 +117,9 @@ map.on('load',async()=>{
   map.addSource('mask',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[[[1.9,48.6],[2.7,48.6],[2.7,49.1],[1.9,49.1],[1.9,48.6]],[[W,S],[W,N],[E,N],[E,S],[W,S]]]}}});
   map.addLayer({id:'mask',type:'fill',source:'mask',paint:{'fill-color':'#0d1f40'}});
   pin('🗼 Eiffel Tower',[2.2945,48.8584]);
+  await new Promise(done=>map.once('idle',done));
   try{
-    const lines=build(await streets());
+    const lines=build();
     map.addSource('paths',{type:'geojson',data:{type:'Feature',properties:{},geometry:{type:'MultiLineString',coordinates:lines}}});
     map.addLayer({id:'paths',type:'line',source:'paths',paint:{'line-color':'#ff8a00','line-width':3,'line-opacity':.85}});
     for(const [k,c] of Object.entries(icons))map.addImage(k,c.getContext('2d').getImageData(0,0,64,64));
